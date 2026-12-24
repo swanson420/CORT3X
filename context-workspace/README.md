@@ -27,11 +27,27 @@ The workspace refuses to accept a node whose parent hash does not match the curr
 ## Running the tests
 
 ```bash
-# Requires a live Postgres 16 instance with the schema applied
+# Requires a live Postgres 16 server. Each database test creates and drops
+# its own database, so the role needs CREATEDB and CREATEROLE.
 pytest tests/ -v
 ```
 
 All 43 tests exercise the real database, not mocks. Concurrency tests use multiple sessions and explicit locking scenarios.
+
+## Database roles
+
+| Task | Role |
+|---|---|
+| Apply `db/schema.sql` or a migration | table owner or superuser, with CREATEROLE |
+| Run the application | a login that is only a member of `context_app` |
+
+```sql
+CREATE ROLE context_service LOGIN IN ROLE context_app;  -- then set its password with \\password
+```
+
+Then point `POSTGRES_USER` at that login. `TRUNCATE` is blocked twice: by a trigger (every role) and by privilege (`context_app` has none). The owner or a superuser can still disable the trigger or drop the table.
+
+Existing databases: apply `db/migrations/001_block_truncate.sql`.
 
 ## Design notes
 
