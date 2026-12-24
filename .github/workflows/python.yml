@@ -69,4 +69,4 @@ jobs:
         if: ${{ hashFiles(format('{0}/db/schema.sql', matrix.module)) != '' }}
         run: psql -v ON_ERROR_STOP=1 -h localhost -U admin -d context_db -f "${{ matrix.module }}/db/schema.sql"
       - name: Tests (skips fail the build)
-        run: .github/scripts/pytest-strict.sh "${{ matrix.module }}"
+        run: bash .github/scripts/pytest-strict.sh "${{ matrix.module }}"

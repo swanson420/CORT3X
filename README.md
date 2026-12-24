@@ -51,8 +51,8 @@ GitHub Actions runs every module on each push to `main`. Other branches and pull
 | Workflow | Covers | Run the same check locally |
 |---|---|---|
 | `cort3x-ts.yml` | typecheck, build, unit, accountability and Postgres 16 tests | `npm test`, `npm run test:pg` in `cort3x-ts/` |
-| `python.yml` | the three Python modules; a skipped test fails the build | `.github/scripts/pytest-strict.sh <module>` |
-| `cpp.yml` | both C++ modules, plain and ThreadSanitizer, plus the abort path | `.github/scripts/cpp-test.sh [plain\|tsan]` |
+| `python.yml` | the three Python modules; a skipped test fails the build | `bash .github/scripts/pytest-strict.sh <module>` |
+| `cpp.yml` | both C++ modules, plain and ThreadSanitizer, plus the abort path | `bash .github/scripts/cpp-test.sh [plain\|tsan]` |
 | `security-infra.yml` | OPA policies, JSON Schema, SQL harness | `bash security-infra/scripts/validate-all.sh` |
 
 All modules have been independently tested end-to-end (not just unit-tested in isolation):

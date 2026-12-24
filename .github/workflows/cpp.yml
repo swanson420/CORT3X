@@ -20,4 +20,4 @@ jobs:
       # ThreadSanitizer in GCC 13 can crash at startup under high ASLR entropy.
       - if: matrix.mode == 'tsan'
         run: sudo sysctl vm.mmap_rnd_bits=28
-      - run: .github/scripts/cpp-test.sh ${{ matrix.mode }}
+      - run: bash .github/scripts/cpp-test.sh ${{ matrix.mode }}
