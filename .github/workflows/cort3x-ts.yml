@@ -33,7 +33,7 @@ jobs:
       - run: npm run build
       - name: Unit tests
         run: npm run test:unit
-      - name: Accountability suites (integration, retention, encryption, unarchive, path-traversal, chain-integrity, race, stress)
+      - name: Accountability suites (integration, retention, encryption, unarchive, path-traversal, chain-integrity, tamper, race, stress)
         run: npm run test:accountability
 
   postgres:

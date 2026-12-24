@@ -36,9 +36,33 @@ CREATE TABLE IF NOT EXISTS actions (
   idempotency_key TEXT,
   chain_seq INTEGER NOT NULL,
   row_hash TEXT NOT NULL,
+  -- 1 = hash does not cover action_notes (rows written before F2), 2 = does.
+  hash_version INTEGER NOT NULL DEFAULT 1,
   FOREIGN KEY (session_id) REFERENCES sessions(session_id)
 );
 
+-- Second hash chain: every session creation and outcome change. state_hash
+-- is a digest of the session's protected columns at that moment.
+CREATE TABLE IF NOT EXISTS session_events (
+  seq INTEGER PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('created', 'outcome', 'baseline', 'seal')),
+  state_hash TEXT NOT NULL,
+  row_hash TEXT NOT NULL
+);
+
+-- Signed copy of both chain tails. A seq is also that chain's row count.
+CREATE TABLE IF NOT EXISTS chain_head (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  action_seq INTEGER NOT NULL,
+  action_hash TEXT NOT NULL,
+  session_seq INTEGER NOT NULL,
+  session_hash TEXT NOT NULL,
+  signature TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_events_session
+  ON session_events(session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_sessions_archived_updated
   ON sessions(is_archived, last_updated_at_utc);
 CREATE INDEX IF NOT EXISTS idx_sessions_outcome
