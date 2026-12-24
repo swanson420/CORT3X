@@ -39,9 +39,14 @@ cort3x/
 └── harness-evidence-layer/        Module 6b — C++, hash-chained audit log
 ```
 
+## Roadmap
+
+- [Build spec](docs/BUILD_SPEC.md): what is needed for a working v1, including known defects
+- [Capabilities spec](docs/CAPABILITIES_SPEC.md): what could be added after that, ranked
+
 ## Test status
 
-`cort3x-ts/` runs in GitHub Actions (`.github/workflows/cort3x-ts.yml`) on every PR and every push to `main`: typecheck, build, unit tests, all accountability suites, and a Postgres 16 integration job. The other modules' tests are run by hand; `context-workspace/.github/workflows/tests.yml` sits in a subfolder, so GitHub never runs it.
+`cort3x-ts/` runs in GitHub Actions (`.github/workflows/cort3x-ts.yml`) automatically on every push to `main`. Other branches and pull requests build only when started by hand (Actions → cort3x-ts → Run workflow → pick the branch). It covers: typecheck, build, unit tests, all accountability suites, and a Postgres 16 integration job. The other modules' tests are run by hand; `context-workspace/.github/workflows/tests.yml` sits in a subfolder, so GitHub never runs it.
 
 All modules have been independently tested end-to-end (not just unit-tested in isolation):
 

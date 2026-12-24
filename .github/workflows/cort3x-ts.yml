@@ -1,9 +1,12 @@
 name: cort3x-ts
 
+# Build rule: main builds automatically; every other branch builds only when
+# someone starts it (Actions tab -> cort3x-ts -> Run workflow -> pick branch).
+# Pull requests do not trigger a build.
 "on":
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   check:
