@@ -38,7 +38,7 @@ npm install
 npm run test:accountability
 ```
 
-Runs all 9 suites in sequence: integration → retention → maintenance-checkpoint → encryption → unarchive → path-traversal → chain-integrity → race → stress.
+Runs all 10 suites in sequence: integration → retention → maintenance-checkpoint → encryption → unarchive → path-traversal → chain-integrity → tamper → race → stress.
 
 ## License
 

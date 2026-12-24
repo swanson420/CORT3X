@@ -60,10 +60,10 @@ All modules have been independently tested end-to-end (not just unit-tested in i
 
 | Module | Result |
 |---|---|
-| Context Workspace | 43/43 passed — real Postgres 16, concurrency/hash-chain/immutability tests |
+| Context Workspace | 49/49 passed — real Postgres 16, concurrency/hash-chain/immutability tests |
 | Clarification Gate | 5/5 passed — hermetic, pure Python |
-| Accountability Module | 9/9 suites passed (in `cort3x-ts/`), including the new `runMaintenance()` checkpoint-reporting test. The stress test no longer flakes: its WAL gate measured a timing window, not checkpoint health. The rewritten gate went 10/10 on clean runs and fails on both injected faults (starved checkpoints, a lost worker report). See `cort3x-ts/docs/accountability/VERIFICATION_LOG.md` |
-| SCG core (`cort3x-ts/src/scg`) | 79/79 unit tests + 29/29 Postgres 16 integration tests (`npm run test:pg`, own CI job) · strict typecheck clean. The four modules that were never committed to SCG, and their `001` schema, are rebuilt for what current callers need; every assumption and every unbuilt piece is listed in `cort3x-ts/GAPS.md` |
+| Accountability Module | 10/10 suites passed (in `cort3x-ts/`), including tamper detection and the new `runMaintenance()` checkpoint-reporting test. The stress test no longer flakes: its WAL gate measured a timing window, not checkpoint health. The rewritten gate went 10/10 on clean runs and fails on both injected faults (starved checkpoints, a lost worker report). See `cort3x-ts/docs/accountability/VERIFICATION_LOG.md` |
+| SCG core (`cort3x-ts/src/scg`) | 82/82 unit tests + 30/30 Postgres 16 integration tests (`npm run test:pg`, own CI job) · strict typecheck clean. The four modules that were never committed to SCG, and their `001` schema, are rebuilt for what current callers need; every assumption and every unbuilt piece is listed in `cort3x-ts/GAPS.md` |
 | Security Infra | 9/9 SQL constraint tests passed · 24/24 OPA/Rego policy tests passed |
 | Telemetry Harness | 34/34 passed |
 | Harness Evidence Layer | 52/52 passed |

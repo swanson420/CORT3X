@@ -6,7 +6,7 @@ Context Workspace is a linear, append-only, cryptographically-linked state machi
 
 ## Status
 
-**43/43 tests passed** against live Postgres 16.
+**49/49 tests passed** against live Postgres 16.
 
 - Hash-chain integrity under concurrent writes
 - Immutability enforcement (no updates/deletes after commit)
@@ -32,7 +32,7 @@ The workspace refuses to accept a node whose parent hash does not match the curr
 pytest tests/ -v
 ```
 
-All 43 tests exercise the real database, not mocks. Concurrency tests use multiple sessions and explicit locking scenarios.
+The 49 tests include database tests against real Postgres, not mocks. Concurrency tests use multiple sessions and explicit locking scenarios.
 
 ## Database roles
 
@@ -42,7 +42,7 @@ All 43 tests exercise the real database, not mocks. Concurrency tests use multip
 | Run the application | a login that is only a member of `context_app` |
 
 ```sql
-CREATE ROLE context_service LOGIN IN ROLE context_app;  -- then set its password with \\password
+CREATE ROLE context_service LOGIN IN ROLE context_app;  -- then set its password with \password
 ```
 
 Then point `POSTGRES_USER` at that login. `TRUNCATE` is blocked twice: by a trigger (every role) and by privilege (`context_app` has none). The owner or a superuser can still disable the trigger or drop the table.
