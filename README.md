@@ -46,7 +46,7 @@ cort3x/
 
 ## Test status
 
-GitHub Actions runs every module on each push to `main`. Other branches and pull requests build only when started by hand (Actions → pick the workflow → Run workflow → pick the branch).
+On a push to `main`, GitHub Actions runs the workflows whose files changed; any change under `.github/` runs all of them. A run started by hand ignores the path filters. Other branches and pull requests build only when started by hand (Actions → pick the workflow → Run workflow → pick the branch).
 
 | Workflow | Covers | Run the same check locally |
 |---|---|---|

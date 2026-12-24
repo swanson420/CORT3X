@@ -4,6 +4,13 @@ name: cpp
 "on":
   push:
     branches: [main]
+    # .github/** is the full-run fallback: a shared script or workflow change runs everything.
+    paths:
+      - "telemetry-harness/**"
+      - "harness-evidence-layer/**"
+      - "**/*.cpp"
+      - "**/*.hpp"
+      - ".github/**"
   workflow_dispatch:
 
 jobs:

@@ -5,6 +5,10 @@ name: security-infra
 "on":
   push:
     branches: [main]
+    # .github/** is the full-run fallback: a shared script or workflow change runs everything.
+    paths:
+      - "security-infra/**"
+      - ".github/**"
   workflow_dispatch:
 
 jobs:

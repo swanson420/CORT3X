@@ -6,6 +6,10 @@ name: cort3x-ts
 "on":
   push:
     branches: [main]
+    # .github/** is the full-run fallback: a shared script or workflow change runs everything.
+    paths:
+      - "cort3x-ts/**"
+      - ".github/**"
   workflow_dispatch:
 
 jobs:
