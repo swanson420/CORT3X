@@ -18,7 +18,7 @@ export type ShutdownMode = 'ABORT_ACTIVE' | 'REQUIRE_QUIESCENCE';
  */
 export type DomainFaultCategory =
   | 'UNAUTHENTICATED' // no usable identity: unknown, suspended, revoked or expired principal
-  | 'FORBIDDEN' // identity is real but not an active member of the tenant
+  | 'FORBIDDEN' // identity is real but not an active member, or lacks a capability
   | 'NOT_FOUND' // no such resource in the caller's tenant (cross-tenant looks identical)
   | 'INVALID_STATE' // resource exists but is in the wrong state for the operation
   | 'CONFLICT' // the operation would break a precondition, e.g. non-quiescent close
@@ -42,6 +42,23 @@ export interface RequestIdentity {
   readonly principalId: string;
   readonly tenantId: string;
   readonly capabilities: readonly string[];
+}
+
+/** One capability per thread operation, stored on the membership row. */
+export const THREAD_CAPABILITIES = {
+  create: 'thread.create',
+  read: 'thread.read',
+  close: 'thread.close',
+  reopen: 'thread.reopen',
+} as const;
+
+/** Fails closed: anything but an array holding the exact string is a denial.
+ * No wildcards, and no capability implies another. */
+function requireCapability(identity: RequestIdentity, capability: string): void {
+  const held: unknown = identity?.capabilities;
+  if (!Array.isArray(held) || !held.includes(capability)) {
+    throw new DomainFault('FORBIDDEN', `Missing capability ${capability}.`, { requiredCapability: capability });
+  }
 }
 
 export interface ThreadRecord {
@@ -166,6 +183,7 @@ export class PgStatePersistenceEngine implements StatePersistenceEngine {
   constructor(private readonly pool: Pool) {}
 
   async createThread(identity: RequestIdentity, title: string, metadata: Record<string, unknown>): Promise<string> {
+    requireCapability(identity, THREAD_CAPABILITIES.create);
     const res = await this.pool.query<{ id: string }>(
       `INSERT INTO threads (tenant_id, title, metadata, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
       [identity.tenantId, title, JSON.stringify(metadata), identity.principalId]
@@ -174,6 +192,7 @@ export class PgStatePersistenceEngine implements StatePersistenceEngine {
   }
 
   async getThreadById(identity: RequestIdentity, threadId: string): Promise<ThreadRecord> {
+    requireCapability(identity, THREAD_CAPABILITIES.read);
     requireUuid(threadId, 'Thread');
     const res = await this.pool.query<ThreadRow>(`SELECT * FROM threads WHERE id = $1 AND tenant_id = $2`, [
       threadId,
@@ -185,6 +204,7 @@ export class PgStatePersistenceEngine implements StatePersistenceEngine {
   }
 
   async closeThread(identity: RequestIdentity, threadId: string, mode: ShutdownMode): Promise<CloseSummary> {
+    requireCapability(identity, THREAD_CAPABILITIES.close);
     requireUuid(threadId, 'Thread');
     return this.inTransaction(async (client) => {
       const thread = await this.lockThread(client, identity, threadId);
@@ -226,6 +246,7 @@ export class PgStatePersistenceEngine implements StatePersistenceEngine {
   /** Plain reopen: CLOSED -> OPEN. Aborted nodes stay ABORTED. The original
    * gated this behind fn_issue_reopen_ticket; tickets are not built. */
   async reopenThread(identity: RequestIdentity, threadId: string): Promise<ReopenSummary> {
+    requireCapability(identity, THREAD_CAPABILITIES.reopen);
     requireUuid(threadId, 'Thread');
     return this.inTransaction(async (client) => {
       const thread = await this.lockThread(client, identity, threadId);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PgStatePersistenceEngine, resolveRequestIdentity, DomainFault, type RequestIdentity } from '../persistence/statePersistence.js';
 import { Router } from '../orchestrator/http/router.js';
 import { registerThreadRoutes } from '../orchestrator/http/threadRoutes.js';
-import { createTestDb, seedTenant, insertThread, insertNode, nodeState, type TestDb, type Seed } from './harness.js';
+import { createTestDb, seedTenant, insertThread, insertNode, nodeState, SEED_CAPABILITIES, type TestDb, type Seed } from './harness.js';
 
 const fault = (category: string) => (err: unknown) => {
   assert.ok(err instanceof DomainFault, `expected DomainFault, got ${err}`);
@@ -19,7 +19,7 @@ describe('resolveRequestIdentity', () => {
 
   test('an active member resolves to its tenant and capabilities', async () => {
     const id = await resolveRequestIdentity(db.pool, s.issuer, s.subject, 'acme');
-    assert.deepEqual(id, { principalId: s.principalId, tenantId: s.tenantId, capabilities: ['node.execute'] });
+    assert.deepEqual(id, { principalId: s.principalId, tenantId: s.tenantId, capabilities: SEED_CAPABILITIES });
   });
 
   test('unknown, suspended and expired principals are all UNAUTHENTICATED', async () => {
@@ -126,6 +126,29 @@ describe('PgStatePersistenceEngine', () => {
     assert.equal(after.closedAt, null);
     assert.equal(after.closeMode, null);
     assert.equal(await nodeState(db.pool, n), 'ABORTED');
+  });
+
+  test('each operation needs its own capability; a member without it changes nothing', async () => {
+    const t = await engine.createThread(idA, 'Guarded', {});
+    const s = await seedTenant(db.pool);
+    const grant = async (capabilities: string[]) => {
+      await db.pool.query(`UPDATE principal_tenant_memberships SET capabilities = $2 WHERE principal_id = $1`, [s.principalId, capabilities]);
+      return resolveRequestIdentity(db.pool, s.issuer, s.subject, s.tenantSlug);
+    };
+    const own = await engine.createThread(await grant(['thread.create']), 'Own', {});
+    const none = await grant([]);
+    await assert.rejects(engine.createThread(none, 'x', {}), fault('FORBIDDEN'));
+    await assert.rejects(engine.getThreadById(none, own), fault('FORBIDDEN'));
+    await assert.rejects(engine.closeThread(none, own, 'ABORT_ACTIVE'), fault('FORBIDDEN'));
+    await assert.rejects(engine.reopenThread(none, own), fault('FORBIDDEN'));
+
+    const reader = await grant(['thread.read']);
+    assert.equal((await engine.getThreadById(reader, own)).status, 'OPEN');
+    await assert.rejects(engine.closeThread(reader, own, 'ABORT_ACTIVE'), fault('FORBIDDEN'));
+    assert.equal((await engine.closeThread(await grant(['thread.close']), own, 'ABORT_ACTIVE')).status, 'CLOSED');
+    await assert.rejects(engine.reopenThread(await grant(['thread.close']), own), fault('FORBIDDEN'));
+    assert.equal((await engine.reopenThread(await grant(['thread.reopen']), own)).status, 'OPEN');
+    assert.equal((await engine.getThreadById(idA, t)).status, 'OPEN');
   });
 
   test('concurrent closes of one thread: exactly one wins, the rest are INVALID_STATE', async () => {

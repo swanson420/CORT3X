@@ -84,6 +84,8 @@ export interface Seed {
 
 export const DEFAULT_MODEL_CONFIG = { provider: 'anthropic', modelId: 'test-model', parameters: { temperature: 0.1 } };
 
+export const SEED_CAPABILITIES = ['node.execute', 'thread.create', 'thread.read', 'thread.close', 'thread.reopen'];
+
 /** One tenant with an active member principal and one catalog version. */
 export async function seedTenant(pool: pg.Pool, slug = `t-${randomBytes(3).toString('hex')}`, modelConfig: object = DEFAULT_MODEL_CONFIG): Promise<Seed> {
   const t = await pool.query<{ id: string }>(`INSERT INTO tenants (slug) VALUES ($1) RETURNING id`, [slug]);
@@ -91,8 +93,8 @@ export async function seedTenant(pool: pg.Pool, slug = `t-${randomBytes(3).toStr
   const subject = `user-${randomUUID()}`;
   const p = await pool.query<{ id: string }>(`INSERT INTO principals (issuer, subject) VALUES ($1, $2) RETURNING id`, [issuer, subject]);
   await pool.query(
-    `INSERT INTO principal_tenant_memberships (principal_id, tenant_id, capabilities) VALUES ($1, $2, ARRAY['node.execute'])`,
-    [p.rows[0]!.id, t.rows[0]!.id]
+    `INSERT INTO principal_tenant_memberships (principal_id, tenant_id, capabilities) VALUES ($1, $2, $3)`,
+    [p.rows[0]!.id, t.rows[0]!.id, SEED_CAPABILITIES]
   );
   const c = await pool.query<{ id: string }>(`INSERT INTO catalog_entries (tenant_id, name) VALUES ($1, 'summarise') RETURNING id`, [t.rows[0]!.id]);
   const v = await pool.query<{ id: string }>(
