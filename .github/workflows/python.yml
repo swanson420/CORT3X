@@ -1,0 +1,72 @@
+name: python
+
+# Build rule: main builds automatically; other branches only when started by hand.
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  inventory:
+    name: Every Python test folder is covered
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compare test folders with the matrix below
+        run: |
+          missing=0
+          for dir in $(find . -path '*/tests/test_*.py' -not -path '*/node_modules/*' | cut -d/ -f2 | sort -u); do
+            grep -qE "^ +- ${dir}$" .github/workflows/python.yml || { echo "::error::$dir has tests but is not in the matrix"; missing=1; }
+          done
+          exit $missing
+
+  test:
+    name: ${{ matrix.module }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - clarification-gate
+          - context-workspace
+          - datahub-lineage-guard
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: context_db
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U admin -d context_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      POSTGRES_DB: context_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: ci_test_only_password
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      PGPASSWORD: ci_test_only_password
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          if [ -f "${{ matrix.module }}/requirements.txt" ]; then
+            pip install -r "${{ matrix.module }}/requirements.txt"
+          else
+            pip install pytest==8.1.1
+          fi
+      - name: Apply database schema
+        if: ${{ hashFiles(format('{0}/db/schema.sql', matrix.module)) != '' }}
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U admin -d context_db -f "${{ matrix.module }}/db/schema.sql"
+      - name: Tests (skips fail the build)
+        run: .github/scripts/pytest-strict.sh "${{ matrix.module }}"

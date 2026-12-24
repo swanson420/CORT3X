@@ -1,0 +1,23 @@
+name: cpp
+
+# Build rule: main builds automatically; other branches only when started by hand.
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: C++ (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, tsan]
+    steps:
+      - uses: actions/checkout@v5
+      # ThreadSanitizer in GCC 13 can crash at startup under high ASLR entropy.
+      - if: matrix.mode == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: .github/scripts/cpp-test.sh ${{ matrix.mode }}

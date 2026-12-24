@@ -46,7 +46,14 @@ cort3x/
 
 ## Test status
 
-`cort3x-ts/` runs in GitHub Actions (`.github/workflows/cort3x-ts.yml`) automatically on every push to `main`. Other branches and pull requests build only when started by hand (Actions → cort3x-ts → Run workflow → pick the branch). It covers: typecheck, build, unit tests, all accountability suites, and a Postgres 16 integration job. The other modules' tests are run by hand; `context-workspace/.github/workflows/tests.yml` sits in a subfolder, so GitHub never runs it.
+GitHub Actions runs every module on each push to `main`. Other branches and pull requests build only when started by hand (Actions → pick the workflow → Run workflow → pick the branch).
+
+| Workflow | Covers | Run the same check locally |
+|---|---|---|
+| `cort3x-ts.yml` | typecheck, build, unit, accountability and Postgres 16 tests | `npm test`, `npm run test:pg` in `cort3x-ts/` |
+| `python.yml` | the three Python modules; a skipped test fails the build | `.github/scripts/pytest-strict.sh <module>` |
+| `cpp.yml` | both C++ modules, plain and ThreadSanitizer, plus the abort path | `.github/scripts/cpp-test.sh [plain\|tsan]` |
+| `security-infra.yml` | OPA policies, JSON Schema, SQL harness | `bash security-infra/scripts/validate-all.sh` |
 
 All modules have been independently tested end-to-end (not just unit-tested in isolation):
 

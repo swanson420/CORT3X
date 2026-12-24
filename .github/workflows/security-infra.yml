@@ -1,0 +1,38 @@
+name: security-infra
+
+# Build rule: main builds automatically; other branches only when started by hand.
+# validate-all.sh already exits non-zero when a check is skipped or fails.
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: validate-all.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgres://postgres:ci_test_only_password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: "1.19.0"
+      - run: npm install -g ajv-cli@5.0.0 ajv-formats@2.1.1
+      - run: bash security-infra/scripts/validate-all.sh
