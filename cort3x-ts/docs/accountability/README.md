@@ -38,8 +38,26 @@ npm install
 npm run test:accountability
 ```
 
-Runs all 9 suites in sequence: integration → retention → maintenance-checkpoint → encryption → unarchive → path-traversal → chain-integrity → race → stress.
+Runs all 10 suites in sequence: integration → retention → maintenance-checkpoint → encryption → unarchive → path-traversal → chain-integrity → tamper → race → stress.
 
 ## License
 
 Apache License 2.0 — see top-level `LICENSE`.
+
+## What verification covers (F2)
+
+| Tampering | Caught by |
+|---|---|
+| Edited action, including `action_notes` | the action chain |
+| Edited or deleted session | the session chain |
+| Newest actions or events deleted | the signed head |
+| Whole database wiped or rolled back | **only** an exported head |
+
+```ts
+const head = mod.exportHead();               // store where the app cannot write
+mod.verifyChain({ expectedHead: head });     // later
+```
+
+A database written before F2 reports `unsealed` and refuses writes. Check its contents, then call `sealExistingData()` once. Sealing trusts what is there: it cannot detect earlier edits to sessions or notes.
+
+**Who can write.** SQLite has no roles. The OS account running the module owns the file, appends to it and holds the key, so there is no privilege boundary inside one host. Someone with the file but not the key cannot forge entries. Someone with both can rewrite history, and only an exported head kept elsewhere reveals it.

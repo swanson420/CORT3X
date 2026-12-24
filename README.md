@@ -41,21 +41,29 @@ cort3x/
 
 ## Roadmap
 
+- [Issues tracker](ISSUES.md): what works, what needs doing, and what has not been tested
 - [Build spec](docs/BUILD_SPEC.md): what is needed for a working v1, including known defects
 - [Capabilities spec](docs/CAPABILITIES_SPEC.md): what could be added after that, ranked
 
 ## Test status
 
-`cort3x-ts/` runs in GitHub Actions (`.github/workflows/cort3x-ts.yml`) automatically on every push to `main`. Other branches and pull requests build only when started by hand (Actions → cort3x-ts → Run workflow → pick the branch). It covers: typecheck, build, unit tests, all accountability suites, and a Postgres 16 integration job. The other modules' tests are run by hand; `context-workspace/.github/workflows/tests.yml` sits in a subfolder, so GitHub never runs it.
+On a push to `main`, GitHub Actions runs the workflows whose files changed; any change under `.github/` runs all of them. A run started by hand ignores the path filters. Other branches and pull requests build only when started by hand (Actions → pick the workflow → Run workflow → pick the branch).
+
+| Workflow | Covers | Run the same check locally |
+|---|---|---|
+| `cort3x-ts.yml` | typecheck, build, unit, accountability and Postgres 16 tests | `npm test`, `npm run test:pg` in `cort3x-ts/` |
+| `python.yml` | the three Python modules; a skipped test fails the build | `bash .github/scripts/pytest-strict.sh <module>` |
+| `cpp.yml` | both C++ modules, plain and ThreadSanitizer, plus the abort path | `bash .github/scripts/cpp-test.sh [plain\|tsan]` |
+| `security-infra.yml` | OPA policies, JSON Schema, SQL harness | `bash security-infra/scripts/validate-all.sh` |
 
 All modules have been independently tested end-to-end (not just unit-tested in isolation):
 
 | Module | Result |
 |---|---|
-| Context Workspace | 43/43 passed — real Postgres 16, concurrency/hash-chain/immutability tests |
+| Context Workspace | 49/49 passed — real Postgres 16, concurrency/hash-chain/immutability tests |
 | Clarification Gate | 5/5 passed — hermetic, pure Python |
-| Accountability Module | 9/9 suites passed (in `cort3x-ts/`), including the new `runMaintenance()` checkpoint-reporting test. The stress test no longer flakes: its WAL gate measured a timing window, not checkpoint health. The rewritten gate went 10/10 on clean runs and fails on both injected faults (starved checkpoints, a lost worker report). See `cort3x-ts/docs/accountability/VERIFICATION_LOG.md` |
-| SCG core (`cort3x-ts/src/scg`) | 79/79 unit tests + 29/29 Postgres 16 integration tests (`npm run test:pg`, own CI job) · strict typecheck clean. The four modules that were never committed to SCG, and their `001` schema, are rebuilt for what current callers need; every assumption and every unbuilt piece is listed in `cort3x-ts/GAPS.md` |
+| Accountability Module | 10/10 suites passed (in `cort3x-ts/`), including tamper detection and the new `runMaintenance()` checkpoint-reporting test. The stress test no longer flakes: its WAL gate measured a timing window, not checkpoint health. The rewritten gate went 10/10 on clean runs and fails on both injected faults (starved checkpoints, a lost worker report). See `cort3x-ts/docs/accountability/VERIFICATION_LOG.md` |
+| SCG core (`cort3x-ts/src/scg`) | 82/82 unit tests + 30/30 Postgres 16 integration tests (`npm run test:pg`, own CI job) · strict typecheck clean. The four modules that were never committed to SCG, and their `001` schema, are rebuilt for what current callers need; every assumption and every unbuilt piece is listed in `cort3x-ts/GAPS.md` |
 | Security Infra | 9/9 SQL constraint tests passed · 24/24 OPA/Rego policy tests passed |
 | Telemetry Harness | 34/34 passed |
 | Harness Evidence Layer | 52/52 passed |

@@ -1,6 +1,7 @@
 # Cort3x build spec: what is needed
 
 **Status:** proposed, 2026-12-24, written against commit `4af330c`.
+**Update, 2026-12-24:** F2, F3, F4, F5, F7 and F8 are fixed. The text below describes the original defects; [ISSUES.md](../ISSUES.md) has current status and the steps needed before real use.
 **Companion:** [CAPABILITIES_SPEC.md](CAPABILITIES_SPEC.md) covers what to add once this is done.
 
 ## The short version
@@ -102,14 +103,19 @@ GitHub ignores `context-workspace/.github/workflows/tests.yml` because it is in 
 
 Read, and noted in `GAPS.md`: any active tenant member can close or reopen any thread. Check a named capability for each operation.
 
-**Build rule for every workflow:** `main` builds automatically on push; all other branches, including pull requests, build only when started by hand. Use exactly these triggers:
+**Build rule for every workflow:** `main` builds automatically on push; all other branches, including pull requests, build only when started by hand. A push to `main` runs only the workflows whose files changed, and any change under `.github/` runs all of them. Use these triggers:
 
 ```yaml
 "on":
   push:
     branches: [main]
+    paths:
+      - "<module folder>/**"
+      - ".github/**"
   workflow_dispatch:
 ```
+
+A new shared folder outside the module folders must be added to the `paths` of every workflow that uses it.
 
 Pull requests therefore show no result unless someone runs the build, so run it on the branch before merging.
 

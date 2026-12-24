@@ -119,6 +119,49 @@ export interface MaintenanceResult {
   checkpoint: CheckpointResult;
 }
 
+/** A signed snapshot of both chain tails. Export it somewhere the process
+ * writing the database cannot modify, and pass it to verifyChain() later. */
+export interface ChainHead {
+  actionSeq: number;
+  actionHash: string;
+  sessionSeq: number;
+  sessionHash: string;
+  signature: string;
+}
+
+export type ChainBreakReason =
+  | "sequence_gap"
+  | "hash_mismatch"
+  | "unsealed"
+  | "head_mismatch"
+  | "session_mismatch"
+  | "exported_head_mismatch";
+
+export interface VerifyResult {
+  valid: boolean;
+  brokenAtSeq?: number;
+  reason?: ChainBreakReason;
+  /** Which session failed, for session_mismatch. */
+  sessionId?: string;
+  /** Action rows that verified. */
+  rowsChecked: number;
+}
+
+interface SessionRow {
+  session_id: string;
+  engineer_id: string;
+  module_name: string;
+  created_at_utc: string;
+  last_updated_at_utc: string;
+  session_outcome: string;
+  usability_rating: string | null;
+  fault_attribution: string | null;
+  attribution_reason: string | null;
+  drift_trigger: string | null;
+}
+
+type SessionEventKind = "created" | "outcome" | "baseline" | "seal";
+
 export interface AccountabilityModuleConfig {
   dbPath: string;
   /** Required. 32-byte key, hex-encoded (64 hex chars), used for
@@ -135,6 +178,7 @@ export class AccountabilityModule {
   private db: DatabaseSync;
   private encryptionKey: Buffer;
   private chainKey: Buffer;
+  private inTransaction = false;
 
   constructor(config: AccountabilityModuleConfig) {
     if (!config.encryptionKeyHex || !/^[0-9a-fA-F]{64}$/.test(config.encryptionKeyHex)) {
@@ -191,6 +235,18 @@ export class AccountabilityModule {
     this.db.exec("PRAGMA busy_timeout = 5000");
     const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
     this.db.exec(schema);
+    this.withTransaction(() => {
+      const columns = this.db.prepare("PRAGMA table_info(actions)").all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === "hash_version")) {
+        this.db.exec("ALTER TABLE actions ADD COLUMN hash_version INTEGER NOT NULL DEFAULT 1");
+      }
+      // Only an empty database gets a head automatically. One that already
+      // holds records needs sealExistingData(), so that removing the head
+      // can never silently re-bless whatever is left.
+      if (!this.readHead() && this.isEmpty()) {
+        this.writeHead(this.genesisHead());
+      }
+    });
   }
 
   /** AES-256-GCM encrypt. Output format: base64(iv[12] || authTag[16] || ciphertext). */
@@ -218,7 +274,9 @@ export class AccountabilityModule {
   /** Wraps fn in an immediate (write-locking) transaction so callers can
    * make multi-statement sequences atomic. Rolls back on any throw. */
   withTransaction<T>(fn: () => T): T {
+    if (this.inTransaction) return fn(); // join the caller's transaction
     this.db.exec("BEGIN IMMEDIATE");
+    this.inTransaction = true;
     try {
       const result = fn();
       this.db.exec("COMMIT");
@@ -226,6 +284,8 @@ export class AccountabilityModule {
     } catch (err) {
       this.db.exec("ROLLBACK");
       throw err;
+    } finally {
+      this.inTransaction = false;
     }
   }
 
@@ -247,7 +307,17 @@ export class AccountabilityModule {
     encryptedInputPayload: string;
     encryptedOutputPayload: string;
     idempotencyKey: string | null;
-  }): string {
+  }, version: number, seq: number, actionNotes: string | null): string {
+    if (version === 2) {
+      // JSON encoding, because action_notes is free text and could contain
+      // any separator character.
+      return this.hmac(JSON.stringify([
+        "action", 2, prevHash, seq, fields.eventId, fields.sessionId, fields.timestampUtc,
+        fields.initiatorRole, fields.actionName, fields.alignmentState,
+        fields.encryptedInputPayload, fields.encryptedOutputPayload, fields.idempotencyKey, actionNotes,
+      ]));
+    }
+    // Version 1, kept byte-for-byte so existing rows still verify.
     const SEP = "\x1f";
     const canonical = [
       prevHash,
@@ -261,7 +331,157 @@ export class AccountabilityModule {
       fields.encryptedOutputPayload,
       fields.idempotencyKey ?? "",
     ].join(SEP);
-    return crypto.createHmac("sha256", this.chainKey).update(canonical, "utf8").digest("hex");
+    return this.hmac(canonical);
+  }
+
+  private hmac(data: string): string {
+    return crypto.createHmac("sha256", this.chainKey).update(data, "utf8").digest("hex");
+  }
+
+  private sessionStateHash(row: SessionRow): string {
+    // is_archived is left out on purpose: retention flips it both ways.
+    return this.hmac(JSON.stringify([
+      "state", row.session_id, row.engineer_id, row.module_name, row.created_at_utc,
+      row.last_updated_at_utc, row.session_outcome, row.usability_rating,
+      row.fault_attribution, row.attribution_reason, row.drift_trigger,
+    ]));
+  }
+
+  private sessionEventHash(prevHash: string, seq: number, sessionId: string, kind: string, stateHash: string) {
+    return this.hmac(JSON.stringify(["session", prevHash, seq, sessionId, kind, stateHash]));
+  }
+
+  /** Digest of the notes on version 1 rows, which their own hashes omit. */
+  private legacyNotesHash(): string {
+    const rows = this.db
+      .prepare("SELECT event_id, action_notes FROM actions WHERE hash_version = 1 ORDER BY chain_seq, event_id")
+      .all() as Array<{ event_id: string; action_notes: string | null }>;
+    return this.hmac(JSON.stringify(["legacy-notes", ...rows.map((r) => [r.event_id, r.action_notes])]));
+  }
+
+  private signHead(head: Omit<ChainHead, "signature">): ChainHead {
+    const { actionSeq, actionHash, sessionSeq, sessionHash } = head;
+    const signature = this.hmac(JSON.stringify(["head", actionSeq, actionHash, sessionSeq, sessionHash]));
+    return { actionSeq, actionHash, sessionSeq, sessionHash, signature };
+  }
+
+  private genesisHead(): ChainHead {
+    return this.signHead({
+      actionSeq: 0, actionHash: CHAIN_GENESIS_HASH, sessionSeq: 0, sessionHash: CHAIN_GENESIS_HASH,
+    });
+  }
+
+  private isEmpty(): boolean {
+    return !this.db
+      .prepare(
+        "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM actions UNION ALL SELECT 1 FROM session_events LIMIT 1"
+      )
+      .get();
+  }
+
+  private readHead(): ChainHead | undefined {
+    const row = this.db.prepare("SELECT * FROM chain_head WHERE id = 1").get() as
+      | { action_seq: number; action_hash: string; session_seq: number; session_hash: string; signature: string }
+      | undefined;
+    return row && {
+      actionSeq: row.action_seq, actionHash: row.action_hash,
+      sessionSeq: row.session_seq, sessionHash: row.session_hash, signature: row.signature,
+    };
+  }
+
+  private writeHead(head: ChainHead) {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO chain_head (id, action_seq, action_hash, session_seq, session_hash, signature) VALUES (1, ?, ?, ?, ?, ?)"
+      )
+      .run(head.actionSeq, head.actionHash, head.sessionSeq, head.sessionHash, head.signature);
+  }
+
+  /** True if the head is correctly signed and matches both chain tails. */
+  private headMatchesTails(head: ChainHead): boolean {
+    const action = this.db
+      .prepare("SELECT chain_seq AS seq, row_hash FROM actions ORDER BY chain_seq DESC LIMIT 1")
+      .get() as { seq: number; row_hash: string } | undefined;
+    const session = this.db
+      .prepare("SELECT seq, row_hash FROM session_events ORDER BY seq DESC LIMIT 1")
+      .get() as { seq: number; row_hash: string } | undefined;
+    return (
+      head.signature === this.signHead(head).signature &&
+      head.actionSeq === (action?.seq ?? 0) &&
+      head.actionHash === (action?.row_hash ?? CHAIN_GENESIS_HASH) &&
+      head.sessionSeq === (session?.seq ?? 0) &&
+      head.sessionHash === (session?.row_hash ?? CHAIN_GENESIS_HASH)
+    );
+  }
+
+  /** Every write goes through this. Appending to a truncated chain would
+   * overwrite the head and hide the truncation, so refuse instead. */
+  private requireIntactHead(): ChainHead {
+    const head = this.readHead();
+    if (!head) {
+      throw new Error("Audit chain is unsealed: run sealExistingData() once before writing.");
+    }
+    if (!this.headMatchesTails(head)) {
+      throw new Error("Audit chain head does not match the log. Refusing to write; run verifyChain().");
+    }
+    return head;
+  }
+
+  private appendSessionEvent(sessionId: string, kind: SessionEventKind, stateHash: string) {
+    const head = this.requireIntactHead();
+    const seq = head.sessionSeq + 1;
+    const rowHash = this.sessionEventHash(head.sessionHash, seq, sessionId, kind, stateHash);
+    this.db
+      .prepare("INSERT INTO session_events (seq, session_id, kind, state_hash, row_hash) VALUES (?, ?, ?, ?, ?)")
+      .run(seq, sessionId, kind, stateHash, rowHash);
+    this.writeHead(this.signHead({ ...head, sessionSeq: seq, sessionHash: rowHash }));
+  }
+
+  private sessionRow(sessionId: string): SessionRow | undefined {
+    return this.db.prepare("SELECT * FROM sessions WHERE session_id = ?").get(sessionId) as SessionRow | undefined;
+  }
+
+  private sessionMatchesLog(row: SessionRow): boolean {
+    const last = this.db
+      .prepare("SELECT state_hash FROM session_events WHERE session_id = ? ORDER BY seq DESC LIMIT 1")
+      .get(row.session_id) as { state_hash: string } | undefined;
+    return last?.state_hash === this.sessionStateHash(row);
+  }
+
+  /** One-time upgrade for a database written before the head existed. It
+   * trusts the current session rows and notes, so check them first. Refuses
+   * if the old action chain is already broken. */
+  sealExistingData(): ChainHead {
+    return this.withTransaction(() => {
+      const newer = this.db.prepare("SELECT 1 FROM actions WHERE hash_version != 1 LIMIT 1").get();
+      const events = this.db.prepare("SELECT 1 FROM session_events LIMIT 1").get();
+      if (this.readHead() || events || newer) {
+        throw new Error("sealExistingData() only applies to a database that has never been sealed.");
+      }
+      const actions = this.verifyActions();
+      if (!actions.valid) {
+        throw new Error(`Cannot seal: action chain is broken (${actions.reason} at ${actions.brokenAtSeq}).`);
+      }
+      this.writeHead(this.signHead({
+        ...this.genesisHead(), actionSeq: actions.rowsChecked, actionHash: actions.tailHash,
+      }));
+      this.appendSessionEvent("", "seal", this.legacyNotesHash());
+      const rows = this.db.prepare("SELECT * FROM sessions ORDER BY session_id").all() as unknown as SessionRow[];
+      for (const row of rows) {
+        this.appendSessionEvent(row.session_id, "baseline", this.sessionStateHash(row));
+      }
+      return this.readHead()!;
+    });
+  }
+
+  /** The current signed head, for storing outside this database. Throws if
+   * the chain does not verify, so a bad state is never exported as good. */
+  exportHead(): ChainHead {
+    return this.withTransaction(() => {
+      const result = this.verifyChain();
+      if (!result.valid) throw new Error(`Cannot export head: chain is invalid (${result.reason}).`);
+      return this.readHead()!;
+    });
   }
 
   createSession(params: CreateSessionParams) {
@@ -277,8 +497,11 @@ export class AccountabilityModule {
     // session_outcome defaults to 'IN_PROGRESS' at the schema level;
     // usability_rating / fault_attribution / attribution_reason stay
     // NULL until updateSessionOutcome() is called.
-    stmt.run(sessionId, params.engineerId, params.moduleName, now, now);
-    return sessionId;
+    return this.withTransaction(() => {
+      stmt.run(sessionId, params.engineerId, params.moduleName, now, now);
+      this.appendSessionEvent(sessionId, "created", this.sessionStateHash(this.sessionRow(sessionId)!));
+      return sessionId;
+    });
   }
 
   updateSessionOutcome(params: UpdateSessionOutcomeParams) {
@@ -288,18 +511,29 @@ export class AccountabilityModule {
           attribution_reason = ?, drift_trigger = ?, last_updated_at_utc = ?
       WHERE session_id = ?
     `);
-    const result = stmt.run(
-      params.sessionOutcome,
-      params.usabilityRating,
-      params.faultAttribution,
-      params.attributionReason,
-      params.driftTrigger ?? null,
-      new Date().toISOString(),
-      params.sessionId
-    );
-    if (result.changes === 0) {
-      throw new Error(`No session found with id ${params.sessionId}; update was a no-op.`);
-    }
+    this.withTransaction(() => {
+      // Recording a new state over an edited row would launder the edit.
+      const before = this.sessionRow(params.sessionId);
+      const editedOutsideModule = before !== undefined && !this.sessionMatchesLog(before);
+      const result = stmt.run(
+        params.sessionOutcome,
+        params.usabilityRating,
+        params.faultAttribution,
+        params.attributionReason,
+        params.driftTrigger ?? null,
+        new Date().toISOString(),
+        params.sessionId
+      );
+      if (result.changes === 0) {
+        throw new Error(`No session found with id ${params.sessionId}; update was a no-op.`);
+      }
+      // Checked after the UPDATE so the frozen-session trigger reports first;
+      // throwing here rolls the UPDATE back.
+      if (editedOutsideModule) {
+        throw new Error(`Session ${params.sessionId} does not match the audit log. Refusing to update it.`);
+      }
+      this.appendSessionEvent(params.sessionId, "outcome", this.sessionStateHash(this.sessionRow(params.sessionId)!));
+    });
   }
 
   logAction(params: LogActionParams) {
@@ -335,18 +569,11 @@ export class AccountabilityModule {
         }
       }
 
-      // chain_seq/row_hash: assigned here, inside the same BEGIN IMMEDIATE
-      // transaction that already serializes all writers (used for the
-      // outcome check above and the idempotency check before it), so
-      // reading "the last link" and appending the next one is race-safe
-      // without a separate lock. MAX(chain_seq) rather than an
-      // AUTOINCREMENT column, because event_id (not chain_seq) is this
-      // table's PRIMARY KEY -- SQLite allows only one per table.
-      const prevLink = this.db
-        .prepare("SELECT chain_seq, row_hash FROM actions ORDER BY chain_seq DESC LIMIT 1")
-        .get() as { chain_seq: number; row_hash: string } | undefined;
-      const chainSeq = (prevLink?.chain_seq ?? 0) + 1;
-      const prevHash = prevLink?.row_hash ?? CHAIN_GENESIS_HASH;
+      // The head is read and advanced inside this BEGIN IMMEDIATE
+      // transaction, which serializes all writers.
+      const head = this.requireIntactHead();
+      const chainSeq = head.actionSeq + 1;
+      const prevHash = head.actionHash;
 
       const eventId = crypto.randomUUID();
       const timestampUtc = new Date().toISOString();
@@ -362,14 +589,14 @@ export class AccountabilityModule {
         encryptedInputPayload,
         encryptedOutputPayload,
         idempotencyKey: params.idempotencyKey ?? null,
-      });
+      }, 2, chainSeq, params.actionNotes ?? null);
 
       const stmt = this.db.prepare(`
         INSERT INTO actions (
           event_id, session_id, timestamp_utc, initiator_role, action_name,
           alignment_state, input_payload, output_payload, action_notes,
-          idempotency_key, chain_seq, row_hash
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          idempotency_key, chain_seq, row_hash, hash_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2)
       `);
       stmt.run(
         eventId,
@@ -385,6 +612,7 @@ export class AccountabilityModule {
         chainSeq,
         rowHash
       );
+      this.writeHead(this.signHead({ ...head, actionSeq: chainSeq, actionHash: rowHash }));
       return eventId;
     });
   }
@@ -418,16 +646,12 @@ export class AccountabilityModule {
    * encryption already accepts for confidentiality (key + file = full
    * access) -- stated here explicitly rather than implied to be stronger
    * than it is. */
-  verifyChain(): {
-    valid: boolean;
-    brokenAtSeq?: number;
-    reason?: "sequence_gap" | "hash_mismatch";
-    rowsChecked: number;
-  } {
+  private verifyActions(): VerifyResult & { tailHash: string } {
     const rows = this.db
       .prepare(
         `SELECT event_id, session_id, timestamp_utc, initiator_role, action_name,
-                alignment_state, input_payload, output_payload, idempotency_key, chain_seq, row_hash
+                alignment_state, input_payload, output_payload, idempotency_key, chain_seq, row_hash,
+                action_notes, hash_version
          FROM actions
          WHERE chain_seq IS NOT NULL
          ORDER BY chain_seq ASC`
@@ -444,6 +668,8 @@ export class AccountabilityModule {
       idempotency_key: string | null;
       chain_seq: number;
       row_hash: string;
+      action_notes: string | null;
+      hash_version: number;
     }>;
 
     let expectedSeq = 1;
@@ -451,7 +677,7 @@ export class AccountabilityModule {
 
     for (const row of rows) {
       if (row.chain_seq !== expectedSeq) {
-        return { valid: false, brokenAtSeq: expectedSeq, reason: "sequence_gap", rowsChecked: expectedSeq - 1 };
+        return { valid: false, brokenAtSeq: expectedSeq, reason: "sequence_gap", rowsChecked: expectedSeq - 1, tailHash: prevHash };
       }
       const recomputed = this.computeRowHash(prevHash, {
         eventId: row.event_id,
@@ -463,15 +689,91 @@ export class AccountabilityModule {
         encryptedInputPayload: row.input_payload,
         encryptedOutputPayload: row.output_payload,
         idempotencyKey: row.idempotency_key,
-      });
+      }, row.hash_version, row.chain_seq, row.action_notes);
       if (recomputed !== row.row_hash) {
-        return { valid: false, brokenAtSeq: row.chain_seq, reason: "hash_mismatch", rowsChecked: expectedSeq - 1 };
+        return { valid: false, brokenAtSeq: row.chain_seq, reason: "hash_mismatch", rowsChecked: expectedSeq - 1, tailHash: prevHash };
       }
       prevHash = row.row_hash;
       expectedSeq++;
     }
 
-    return { valid: true, rowsChecked: rows.length };
+    // A row with no chain_seq (possible only if the table was rebuilt) would
+    // otherwise be invisible to the walk above.
+    if (this.db.prepare("SELECT 1 FROM actions WHERE chain_seq IS NULL LIMIT 1").get()) {
+      return { valid: false, reason: "sequence_gap", rowsChecked: rows.length, tailHash: prevHash };
+    }
+
+    return { valid: true, rowsChecked: rows.length, tailHash: prevHash };
+  }
+
+  /** Checks the action chain, the session chain, the session rows against
+   * that chain, and the signed head. Stops at the first violation.
+   *
+   * Without expectedHead this cannot see a rollback of the whole database
+   * (rows and head together) to an earlier valid state, or a total wipe.
+   * Pass a head from exportHead() to catch those.
+   *
+   * Tamper-EVIDENT, not tamper-PROOF: whoever holds both the database file
+   * and the key can rewrite a consistent history, which again only an
+   * exported head detects. */
+  verifyChain(options: { expectedHead?: ChainHead } = {}): VerifyResult {
+    // One transaction, so a concurrent writer cannot move the tails mid-check.
+    return this.withTransaction(() => {
+      const { tailHash, ...actions } = this.verifyActions();
+      if (!actions.valid) return actions;
+      const fail = (reason: ChainBreakReason, extra: Partial<VerifyResult> = {}): VerifyResult => ({
+        valid: false, reason, rowsChecked: actions.rowsChecked, ...extra,
+      });
+
+      const head = this.readHead();
+      if (!head) return fail("unsealed");
+
+      const events = this.db
+        .prepare("SELECT seq, session_id, kind, state_hash, row_hash FROM session_events ORDER BY seq")
+        .all() as Array<{ seq: number; session_id: string; kind: string; state_hash: string; row_hash: string }>;
+      let prevHash = CHAIN_GENESIS_HASH;
+      const latest = new Map<string, string>();
+      for (const [index, event] of events.entries()) {
+        if (event.seq !== index + 1) return fail("sequence_gap", { brokenAtSeq: index + 1 });
+        const recomputed = this.sessionEventHash(prevHash, event.seq, event.session_id, event.kind, event.state_hash);
+        if (recomputed !== event.row_hash) return fail("hash_mismatch", { brokenAtSeq: event.seq });
+        prevHash = event.row_hash;
+        if (event.kind === "seal") {
+          if (event.state_hash !== this.legacyNotesHash()) return fail("hash_mismatch", { brokenAtSeq: event.seq });
+        } else {
+          latest.set(event.session_id, event.state_hash);
+        }
+      }
+
+      if (!this.headMatchesTails(head)) return fail("head_mismatch");
+
+      const rows = this.db.prepare("SELECT * FROM sessions").all() as unknown as SessionRow[];
+      for (const row of rows) {
+        if (latest.get(row.session_id) !== this.sessionStateHash(row)) {
+          return fail("session_mismatch", { sessionId: row.session_id });
+        }
+        latest.delete(row.session_id);
+      }
+      const [deleted] = latest.keys();
+      if (deleted !== undefined) return fail("session_mismatch", { sessionId: deleted });
+
+      const anchor = options.expectedHead;
+      if (anchor) {
+        const actionAt = this.db.prepare("SELECT row_hash FROM actions WHERE chain_seq = ?").get(anchor.actionSeq) as
+          | { row_hash: string }
+          | undefined;
+        const actionHash = anchor.actionSeq === 0 ? CHAIN_GENESIS_HASH : actionAt?.row_hash;
+        const sessionHash = anchor.sessionSeq === 0 ? CHAIN_GENESIS_HASH : events[anchor.sessionSeq - 1]?.row_hash;
+        if (
+          anchor.signature !== this.signHead(anchor).signature ||
+          anchor.actionHash !== actionHash ||
+          anchor.sessionHash !== sessionHash
+        ) {
+          return fail("exported_head_mismatch");
+        }
+      }
+      return actions;
+    });
   }
 
   /** Reverses runMaintenance()'s archiving for a specific session
