@@ -102,6 +102,17 @@ GitHub ignores `context-workspace/.github/workflows/tests.yml` because it is in 
 
 Read, and noted in `GAPS.md`: any active tenant member can close or reopen any thread. Check a named capability for each operation.
 
+**Build rule for every workflow:** `main` builds automatically on push; all other branches, including pull requests, build only when started by hand. Use exactly these triggers:
+
+```yaml
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+```
+
+Pull requests therefore show no result unless someone runs the build, so run it on the branch before merging.
+
 ## 3. Phase 1: connect the modules
 
 ### 3.1 One verdict
