@@ -41,6 +41,7 @@ cort3x/
 
 ## Roadmap
 
+- [Issues tracker](ISSUES.md): what works, what needs doing, and what has not been tested
 - [Build spec](docs/BUILD_SPEC.md): what is needed for a working v1, including known defects
 - [Capabilities spec](docs/CAPABILITIES_SPEC.md): what could be added after that, ranked
 
