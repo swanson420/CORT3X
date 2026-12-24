@@ -37,12 +37,22 @@ function matchSegments(routeSegments: string[], pathSegments: string[]): Record<
       return null;
     }
     if (routeSeg.startsWith(':')) {
-      params[routeSeg.slice(1)] = decodeURIComponent(pathSeg);
+      params[routeSeg.slice(1)] = pathSeg; // still encoded; see decodeParams
     } else if (routeSeg !== pathSeg) {
       return null;
     }
   }
   return params;
+}
+
+/** URI-decodes matched params. Returns null on a malformed escape such as
+ * '%E0%A4%A', which would otherwise throw URIError out of dispatch(). */
+function decodeParams(raw: Record<string, string>): Record<string, string> | null {
+  try {
+    return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, decodeURIComponent(v)]));
+  } catch {
+    return null;
+  }
 }
 
 export class Router {
@@ -74,8 +84,13 @@ export class Router {
       pathMatchedAnyMethod = true;
       if (route.method !== upperMethod) continue;
 
+      const decoded = decodeParams(params);
+      if (decoded === null) {
+        return { status: 400, body: { error: 'validation_failed', message: 'Malformed percent-encoding in the request path.' } };
+      }
+
       try {
-        return await route.handler({ ...req, method: upperMethod, params }, ctx);
+        return await route.handler({ ...req, method: upperMethod, params: decoded }, ctx);
       } catch (err) {
         return translateError(err);
       }

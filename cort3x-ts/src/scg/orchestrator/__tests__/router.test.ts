@@ -36,4 +36,16 @@ describe('Router.dispatch', () => {
     assert.equal(boom.status, 500);
     assert.doesNotMatch(JSON.stringify(boom.body), /kaboom/);
   });
+
+  test('a malformed percent-escape is a 400 and the handler never runs', async () => {
+    const router = new Router();
+    let called = false;
+    router.register('GET', '/threads/:id', async () => { called = true; return { status: 200 }; });
+    for (const bad of ['%E0%A4%A', '%', '%zz', '%C0%AF']) {
+      const res = await router.dispatch('GET', `/threads/${bad}`, req, ctx);
+      assert.equal(res.status, 400, bad);
+    }
+    assert.equal(called, false);
+    assert.equal((await router.dispatch('DELETE', '/threads/%', req, ctx)).status, 405);
+  });
 });
